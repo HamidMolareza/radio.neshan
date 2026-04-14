@@ -1,0 +1,58 @@
+[
+  {
+    "id": "classic.station",
+    "name": "Classic",
+    "streamUrl": "https://radio.neshanmap.ir/classic.station",
+    "enabled": true,
+    "order": 1,
+    "notes": "Verified live during APK analysis."
+  },
+  {
+    "id": "folk.station",
+    "name": "Folk",
+    "streamUrl": "https://radio.neshanmap.ir/folk.station",
+    "enabled": true,
+    "order": 2,
+    "notes": "Returned 404 during APK analysis. Keep listed for future reactivation."
+  },
+  {
+    "id": "fusion.station",
+    "name": "Fusion",
+    "streamUrl": "https://radio.neshanmap.ir/fusion.station",
+    "enabled": true,
+    "order": 3,
+    "notes": "Verified live during APK analysis."
+  },
+  {
+    "id": "instrumental.station",
+    "name": "Instrumental",
+    "streamUrl": "https://radio.neshanmap.ir/instrumental.station",
+    "enabled": true,
+    "order": 4,
+    "notes": "Verified live during APK analysis."
+  },
+  {
+    "id": "persianclassic.station",
+    "name": "Persian Classic",
+    "streamUrl": "https://radio.neshanmap.ir/persianclassic.station",
+    "enabled": true,
+    "order": 5,
+    "notes": "Verified live during APK analysis."
+  },
+  {
+    "id": "pop.station",
+    "name": "Pop",
+    "streamUrl": "https://radio.neshanmap.ir/pop.station",
+    "enabled": true,
+    "order": 6,
+    "notes": "Returned 404 during APK analysis. Keep listed for future reactivation."
+  },
+  {
+    "id": "upbeats.station",
+    "name": "Upbeats",
+    "streamUrl": "https://radio.neshanmap.ir/upbeats.station",
+    "enabled": true,
+    "order": 7,
+    "notes": "Verified live during APK analysis."
+  }
+]

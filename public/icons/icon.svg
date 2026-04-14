@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title>Neshan Radio</title>
+  <desc>Warm radio-inspired icon with concentric signal rings and NR monogram.</desc>
+  <defs>
+    <linearGradient id="bg" x1="64" y1="56" x2="452" y2="468" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1e847f"/>
+      <stop offset="0.52" stop-color="#d95d39"/>
+      <stop offset="1" stop-color="#f0b35e"/>
+    </linearGradient>
+    <linearGradient id="ring" x1="116" y1="122" x2="386" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff4d8" stop-opacity="0.92"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0.44"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="132" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="170" fill="none" stroke="url(#ring)" stroke-width="12" opacity="0.72"/>
+  <circle cx="256" cy="256" r="116" fill="none" stroke="url(#ring)" stroke-width="14" opacity="0.9"/>
+  <circle cx="256" cy="256" r="38" fill="#fff2d5" opacity="0.95"/>
+  <path d="M158 336V176h44l94 99v-99h58v160h-42l-96-100v100z" fill="#fffdf7"/>
+  <path d="M372 178c0-11 9-20 20-20s20 9 20 20-9 20-20 20-20-9-20-20zm4 68c0-39 32-71 71-71v32c-22 0-39 17-39 39s17 39 39 39v32c-39 0-71-32-71-71z" fill="#143042"/>
+</svg>
