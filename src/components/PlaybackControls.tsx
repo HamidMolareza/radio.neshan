@@ -45,7 +45,9 @@ export function PlaybackControls({
 
       <p className="control-strip__helper">
         {station
-          ? error
+          ? error?.autoRetrying
+            ? "The stream dropped and the player is trying to reconnect automatically. You can pause to stop or retry manually."
+            : error
             ? "Retry keeps the current station selected and retries the live stream without reloading the page."
             : "Click a station to switch immediately, or use play and pause to control the current stream."
           : "Choose a station first. The last selected station is remembered locally."}

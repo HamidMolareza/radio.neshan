@@ -33,6 +33,9 @@ export type PlayerError = {
   code: PlayerErrorCode;
   message: string;
   canRetry: boolean;
+  autoRetrying?: boolean;
+  retryAttempt?: number;
+  retryLimit?: number;
 };
 
 export type BannerTone = "info" | "warning" | "error";

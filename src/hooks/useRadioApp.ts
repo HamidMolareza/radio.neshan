@@ -1,5 +1,6 @@
 import { startTransition, useEffect, useRef, useState } from "react";
 import { loadStationCatalog } from "../config/stationCatalog";
+import { clearMediaSession, syncMediaSession } from "../lib/mediaSession";
 import { getStoredStationId, setStoredStationId } from "../lib/persistence";
 import { RadioAudioPlayer, type PlayerSnapshot } from "../services/audio/RadioAudioPlayer";
 import { IcyMetadataAdapter } from "../services/metadata/IcyMetadataAdapter";
@@ -22,6 +23,41 @@ function buildStationStatusMap(stations: Station[]) {
     accumulator[station.id] = "unknown";
     return accumulator;
   }, {});
+}
+
+function getEnabledStations(stations: Station[]) {
+  return stations.filter((station) => station.enabled);
+}
+
+function getCycledStation(
+  stations: Station[],
+  currentStationId: string | null,
+  direction: 1 | -1,
+) {
+  const enabledStations = getEnabledStations(stations);
+
+  if (enabledStations.length === 0) {
+    return null;
+  }
+
+  if (!currentStationId) {
+    return direction === 1
+      ? enabledStations[0]
+      : enabledStations[enabledStations.length - 1];
+  }
+
+  const currentIndex = enabledStations.findIndex((station) => station.id === currentStationId);
+
+  if (currentIndex === -1) {
+    return direction === 1
+      ? enabledStations[0]
+      : enabledStations[enabledStations.length - 1];
+  }
+
+  const nextIndex =
+    (currentIndex + direction + enabledStations.length) % enabledStations.length;
+
+  return enabledStations[nextIndex];
 }
 
 export function useRadioApp() {
@@ -50,6 +86,7 @@ export function useRadioApp() {
 
   const selectedStation =
     stations.find((station) => station.id === selectedStationId) ?? null;
+  const activeStation = playerSnapshot.currentStation ?? selectedStation;
   const activeMetadataStationId =
     playerSnapshot.playbackState === "loading" || playerSnapshot.playbackState === "playing"
       ? playerSnapshot.currentStation?.id ?? null
@@ -72,6 +109,8 @@ export function useRadioApp() {
       metadataControllerRef.current = null;
     };
   }, []);
+
+  useEffect(() => clearMediaSession, []);
 
   useEffect(() => {
     if (!selectedStationId) {
@@ -157,7 +196,7 @@ export function useRadioApp() {
     };
   }, [activeMetadataStationId, stations]);
 
-  const selectStation = (station: Station) => {
+  const activateStation = (station: Station) => {
     const player = playerRef.current;
 
     setSelectedStationId(station.id);
@@ -172,6 +211,63 @@ export function useRadioApp() {
     void player?.playStation(station);
   };
 
+  const playAdjacentStation = (direction: 1 | -1) => {
+    const nextStation = getCycledStation(
+      stations,
+      playerSnapshot.currentStation?.id ?? selectedStationId,
+      direction,
+    );
+
+    if (!nextStation) {
+      return;
+    }
+
+    activateStation(nextStation);
+  };
+
+  useEffect(() => {
+    const hasStationNavigation = getEnabledStations(stations).length > 1;
+
+    syncMediaSession({
+      metadata,
+      onNextTrack: hasStationNavigation ? () => playAdjacentStation(1) : null,
+      onPause:
+        activeStation &&
+        (playerSnapshot.playbackState === "playing" || playerSnapshot.playbackState === "loading")
+          ? () => {
+              void playerRef.current?.pause();
+            }
+          : null,
+      onPlay: activeStation
+        ? () => {
+            if (playerSnapshot.playbackState === "paused") {
+              void playerRef.current?.resume();
+              return;
+            }
+
+            if (
+              playerSnapshot.playbackState === "playing" ||
+              playerSnapshot.playbackState === "loading"
+            ) {
+              return;
+            }
+
+            activateStation(activeStation);
+          }
+        : null,
+      onPreviousTrack: hasStationNavigation ? () => playAdjacentStation(-1) : null,
+      playbackState: playerSnapshot.playbackState,
+      station: playerSnapshot.currentStation,
+    });
+  }, [
+    activeStation,
+    metadata,
+    playerSnapshot.currentStation,
+    playerSnapshot.playbackState,
+    selectedStationId,
+    stations,
+  ]);
+
   const togglePlayback = () => {
     const player = playerRef.current;
     const station = selectedStation ?? playerSnapshot.currentStation;
@@ -181,8 +277,7 @@ export function useRadioApp() {
     }
 
     if (playerSnapshot.currentStation?.id !== station.id) {
-      setSelectedStationId(station.id);
-      void player.playStation(station);
+      activateStation(station);
       return;
     }
 
@@ -196,7 +291,7 @@ export function useRadioApp() {
       return;
     }
 
-    void player.playStation(station);
+    activateStation(station);
   };
 
   const retryCurrentStation = () => {
@@ -206,16 +301,7 @@ export function useRadioApp() {
       return;
     }
 
-    setSelectedStationId(station.id);
-    setMetadata({});
-    setMetadataState("idle");
-    setMetadataMessage(null);
-    setStationStatuses((currentStatuses) => ({
-      ...currentStatuses,
-      [station.id]: "unknown",
-    }));
-
-    void playerRef.current?.playStation(station);
+    activateStation(station);
   };
 
   return {
@@ -227,7 +313,7 @@ export function useRadioApp() {
     playbackState: playerSnapshot.playbackState,
     playerError: playerSnapshot.error,
     retryCurrentStation,
-    selectStation,
+    selectStation: activateStation,
     selectedStation,
     stationStatuses,
     stations,

@@ -29,11 +29,19 @@ function App() {
   const enabledStations = stations.filter((station) => station.enabled).length;
   const banner = playerError
     ? {
-        tone: "error" as const,
+        tone:
+          playerError.autoRetrying || playbackState === "loading"
+            ? ("info" as const)
+            : ("error" as const),
         message: playerError.message,
-        actionLabel: playerError.canRetry && selectedStation ? "Retry" : undefined,
+        actionLabel:
+          playerError.autoRetrying || !playerError.canRetry || !selectedStation
+            ? undefined
+            : "Retry",
         onAction:
-          playerError.canRetry && selectedStation ? retryCurrentStation : undefined,
+          !playerError.autoRetrying && playerError.canRetry && selectedStation
+            ? retryCurrentStation
+            : undefined,
       }
     : catalogIssues.length > 0
       ? {

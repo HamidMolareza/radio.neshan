@@ -1,0 +1,12 @@
+node_modules/
+.git/
+.idea/
+.vscode/
+logs/
+*.log
+*.tsbuildinfo
+Dockerfile*
+docker-compose*.yml
+!docker-compose.yml
+!Dockerfile
+!nginx.conf

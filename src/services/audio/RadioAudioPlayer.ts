@@ -6,6 +6,9 @@ import type {
 
 const CONNECTION_TIMEOUT_MS = 12_000;
 const PROBE_TIMEOUT_MS = 6_000;
+const AUTO_RETRY_DELAYS_MS = [1_500, 3_000, 5_000] as const;
+const MAX_AUTO_RETRY_ATTEMPTS = AUTO_RETRY_DELAYS_MS.length;
+const RECOVERABLE_ERROR_CODES = new Set(["timeout", "network", "interrupted", "unknown"]);
 
 export type PlayerSnapshot = {
   currentStation: Station | null;
@@ -32,7 +35,11 @@ export class RadioAudioPlayer {
   private connectionTimeoutId: number | null = null;
   private listeners = new Set<PlayerListener>();
   private manualPause = false;
+  private retryAttempt = 0;
+  private retryTimeoutId: number | null = null;
+  private sessionId = 0;
   private switchingStation = false;
+  private wasPlayingCurrentStation = false;
   private snapshot: PlayerSnapshot = {
     currentStation: null,
     error: null,
@@ -50,16 +57,24 @@ export class RadioAudioPlayer {
     return this.snapshot;
   }
 
-  async playStation(station: Station) {
+  async playStation(station: Station, options?: { autoRetry?: boolean }) {
     const audio = this.ensureAudio();
+    const isAutoRetry = options?.autoRetry ?? false;
 
     if (!audio) {
       return;
     }
 
+    const attemptSessionId = this.beginSession();
     this.manualPause = false;
     this.switchingStation = true;
     this.clearConnectionTimeout();
+    this.clearRetryTimeout();
+
+    if (!isAutoRetry) {
+      this.retryAttempt = 0;
+      this.wasPlayingCurrentStation = false;
+    }
 
     if (audio.src !== station.streamUrl) {
       audio.src = station.streamUrl;
@@ -71,13 +86,22 @@ export class RadioAudioPlayer {
       error: null,
       playbackState: "loading",
     });
-    this.startConnectionTimeout();
+    this.startConnectionTimeout(attemptSessionId);
 
     try {
       await audio.play();
     } catch (error) {
+      if (attemptSessionId !== this.sessionId) {
+        return;
+      }
+
       const classifiedError = await this.classifyPlayError(error, station);
-      this.applyError(classifiedError);
+
+      if (attemptSessionId !== this.sessionId) {
+        return;
+      }
+
+      this.handleFailure(station, classifiedError, attemptSessionId);
     }
   }
 
@@ -86,11 +110,15 @@ export class RadioAudioPlayer {
       return;
     }
 
+    this.beginSession();
     this.manualPause = true;
     this.switchingStation = false;
     this.clearConnectionTimeout();
+    this.clearRetryTimeout();
+    this.retryAttempt = 0;
     this.audio.pause();
     this.updateSnapshot({
+      error: null,
       playbackState: "paused",
     });
   }
@@ -103,24 +131,38 @@ export class RadioAudioPlayer {
       return;
     }
 
+    const attemptSessionId = this.beginSession();
     this.manualPause = false;
     this.clearConnectionTimeout();
+    this.clearRetryTimeout();
+    this.retryAttempt = 0;
     this.updateSnapshot({
       error: null,
       playbackState: "loading",
     });
-    this.startConnectionTimeout();
+    this.startConnectionTimeout(attemptSessionId);
 
     try {
       await audio.play();
     } catch (error) {
+      if (attemptSessionId !== this.sessionId) {
+        return;
+      }
+
       const classifiedError = await this.classifyPlayError(error, station);
-      this.applyError(classifiedError);
+
+      if (attemptSessionId !== this.sessionId) {
+        return;
+      }
+
+      this.handleFailure(station, classifiedError, attemptSessionId);
     }
   }
 
   destroy() {
+    this.beginSession();
     this.clearConnectionTimeout();
+    this.clearRetryTimeout();
 
     if (!this.audio) {
       return;
@@ -192,6 +234,11 @@ export class RadioAudioPlayer {
     this.listeners.forEach((listener) => listener(this.snapshot));
   }
 
+  private beginSession() {
+    this.sessionId += 1;
+    return this.sessionId;
+  }
+
   private clearConnectionTimeout() {
     if (this.connectionTimeoutId === null) {
       return;
@@ -201,13 +248,27 @@ export class RadioAudioPlayer {
     this.connectionTimeoutId = null;
   }
 
-  private startConnectionTimeout() {
+  private clearRetryTimeout() {
+    if (this.retryTimeoutId === null) {
+      return;
+    }
+
+    window.clearTimeout(this.retryTimeoutId);
+    this.retryTimeoutId = null;
+  }
+
+  private startConnectionTimeout(attemptSessionId: number) {
     this.clearConnectionTimeout();
 
     this.connectionTimeoutId = window.setTimeout(() => {
       const station = this.snapshot.currentStation;
 
-      if (!station || this.manualPause || this.snapshot.playbackState === "playing") {
+      if (
+        !station ||
+        this.manualPause ||
+        attemptSessionId !== this.sessionId ||
+        this.snapshot.playbackState === "playing"
+      ) {
         return;
       }
 
@@ -216,13 +277,18 @@ export class RadioAudioPlayer {
         code: "timeout",
         message: "Playback failed. Please try again.",
       }).then((playerError) => {
-        this.applyError(playerError);
+        if (attemptSessionId !== this.sessionId) {
+          return;
+        }
+
+        this.handleFailure(station, playerError, attemptSessionId);
       });
     }, CONNECTION_TIMEOUT_MS);
   }
 
-  private async applyError(playerError: PlayerError) {
+  private applyError(playerError: PlayerError) {
     this.clearConnectionTimeout();
+    this.clearRetryTimeout();
     this.switchingStation = false;
 
     if (this.audio) {
@@ -233,6 +299,79 @@ export class RadioAudioPlayer {
       error: playerError,
       playbackState: "error",
     });
+  }
+
+  private handleFailure(station: Station, playerError: PlayerError, attemptSessionId: number) {
+    if (attemptSessionId !== this.sessionId) {
+      return;
+    }
+
+    if (this.shouldAutoRetry(playerError, station)) {
+      this.scheduleRetry(station, playerError);
+      return;
+    }
+
+    const finalError =
+      this.retryAttempt > 0 && RECOVERABLE_ERROR_CODES.has(playerError.code)
+        ? {
+            ...playerError,
+            autoRetrying: false,
+            message: "Connection lost. Please try again.",
+            retryAttempt: this.retryAttempt,
+            retryLimit: MAX_AUTO_RETRY_ATTEMPTS,
+          }
+        : playerError;
+
+    this.retryAttempt = 0;
+    this.applyError(finalError);
+  }
+
+  private shouldAutoRetry(playerError: PlayerError, station: Station) {
+    if (
+      !RECOVERABLE_ERROR_CODES.has(playerError.code) ||
+      this.manualPause ||
+      this.snapshot.currentStation?.id !== station.id ||
+      this.retryAttempt >= MAX_AUTO_RETRY_ATTEMPTS
+    ) {
+      return false;
+    }
+
+    return this.wasPlayingCurrentStation || this.retryAttempt > 0;
+  }
+
+  private scheduleRetry(station: Station, playerError: PlayerError) {
+    const nextAttempt = this.retryAttempt + 1;
+    const retryDelayMs =
+      AUTO_RETRY_DELAYS_MS[Math.min(nextAttempt - 1, AUTO_RETRY_DELAYS_MS.length - 1)];
+
+    this.clearConnectionTimeout();
+    this.clearRetryTimeout();
+    this.switchingStation = true;
+    this.retryAttempt = nextAttempt;
+
+    if (this.audio) {
+      this.audio.pause();
+    }
+
+    this.updateSnapshot({
+      currentStation: station,
+      error: {
+        ...playerError,
+        autoRetrying: true,
+        message: `Connection lost. Reconnecting automatically (${nextAttempt}/${MAX_AUTO_RETRY_ATTEMPTS})…`,
+        retryAttempt: nextAttempt,
+        retryLimit: MAX_AUTO_RETRY_ATTEMPTS,
+      },
+      playbackState: "loading",
+    });
+
+    this.retryTimeoutId = window.setTimeout(() => {
+      if (this.manualPause || this.snapshot.currentStation?.id !== station.id) {
+        return;
+      }
+
+      void this.playStation(station, { autoRetry: true });
+    }, retryDelayMs);
   }
 
   private async classifyPlayError(error: unknown, station: Station) {
@@ -287,6 +426,9 @@ export class RadioAudioPlayer {
   private handlePlaying = () => {
     this.switchingStation = false;
     this.clearConnectionTimeout();
+    this.clearRetryTimeout();
+    this.retryAttempt = 0;
+    this.wasPlayingCurrentStation = true;
     this.updateSnapshot({
       error: null,
       playbackState: "playing",
@@ -311,7 +453,7 @@ export class RadioAudioPlayer {
     this.updateSnapshot({
       playbackState: "loading",
     });
-    this.startConnectionTimeout();
+    this.startConnectionTimeout(this.sessionId);
   };
 
   private handleStalled = () => {
@@ -322,24 +464,27 @@ export class RadioAudioPlayer {
     this.updateSnapshot({
       playbackState: "loading",
     });
-    this.startConnectionTimeout();
+    this.startConnectionTimeout(this.sessionId);
   };
 
   private handleEnded = () => {
-    if (!this.snapshot.currentStation) {
+    const station = this.snapshot.currentStation;
+
+    if (!station) {
       return;
     }
 
-    void this.applyError({
+    this.handleFailure(station, {
       canRetry: true,
       code: "interrupted",
       message: "Playback failed. Please try again.",
-    });
+    }, this.sessionId);
   };
 
   private handleError = () => {
     const station = this.snapshot.currentStation;
     const mediaError = this.audio?.error;
+    const attemptSessionId = this.sessionId;
 
     if (!station) {
       return;
@@ -348,7 +493,11 @@ export class RadioAudioPlayer {
     const fallback = mapMediaError(mediaError);
 
     void this.classifyStationFailure(station, fallback).then((playerError) => {
-      this.applyError(playerError);
+      if (attemptSessionId !== this.sessionId) {
+        return;
+      }
+
+      this.handleFailure(station, playerError, attemptSessionId);
     });
   };
 }
